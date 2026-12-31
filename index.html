@@ -125,10 +125,45 @@
     border-color: var(--yuja);
     box-shadow: 0 0 0 2px var(--yuja-soft);
   }
+  .search-wrap {
+    position: relative;
+    display: inline-block;
+  }
   #searchInput {
     width: 210px;
     background: var(--surface);
   }
+  #searchDropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin-top: 4px;
+    padding: 4px 0;
+    list-style: none;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    max-height: 260px;
+    overflow-y: auto;
+    z-index: 9999;
+  }
+  #searchDropdown li {
+    padding: 7px 12px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #searchDropdown li:hover {
+    background: var(--yuja-soft);
+    color: var(--yuja-text);
+  }
+
   .btn {
     background: var(--surface);
     color: var(--text);
@@ -677,7 +712,10 @@
     유자위키 <span class="sub">개인 위키</span>
   </div>
   <div class="header-controls">
-    <input type="text" id="searchInput" placeholder="문서 검색 또는 새 문서...">
+    <div class="search-wrap">
+      <input type="text" id="searchInput" placeholder="문서 검색 또는 새 문서..." autocomplete="off">
+      <ul id="searchDropdown"></ul>
+    </div>
     <button class="btn btn-yuja" type="button" id="searchBtn">이동</button>
     <button class="btn" type="button" id="newDocBtn">+ 새 문서</button>
     <button class="btn" type="button" id="themeToggle">☀️ 라이트</button>
@@ -816,6 +854,7 @@
   const authBtn = document.getElementById("authBtn");
   const userBadge = document.getElementById("userBadge");
   const searchInput = document.getElementById("searchInput");
+  const searchDropdown = document.getElementById("searchDropdown");
   const searchBtn = document.getElementById("searchBtn");
   const newDocBtn = document.getElementById("newDocBtn");
   const brandHome = document.getElementById("brandHome");
@@ -879,6 +918,66 @@
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
+  // 한글 초성 추출 함수
+  function getChosung(str) {
+    const CHOSUNG = [
+      "ㄱ","ㄲ","ㄴ","ㄷ","ㄸ","ㄹ","ㅁ","ㅂ","ㅃ",
+      "ㅅ","ㅆ","ㅇ","ㅈ","ㅉ","ㅊ","ㅋ","ㅌ","ㅍ","ㅎ"
+    ];
+    let result = "";
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i) - 44032;
+      if (code >= 0 && code <= 11171) {
+        result += CHOSUNG[Math.floor(code / 588)];
+      } else {
+        result += str[i];
+      }
+    }
+    return result;
+  }
+
+  // 실시간 검색 자동완성 (한글 초성, 한글 음절, 영어 대소문자 무시)
+  function getMatchingTitles(query) {
+    const q = query.trim();
+    if (!q) return [];
+
+    const qLower = q.toLowerCase();
+    const isOnlyChosung = /^[ㄱ-ㅎ]+$/.test(q);
+    const allTitles = Object.keys(docsMap).filter((t) => t !== FRONT_TITLE);
+
+    return allTitles
+      .filter((title) => {
+        if (isOnlyChosung) {
+          return getChosung(title).startsWith(q);
+        } else {
+          return title.toLowerCase().startsWith(qLower);
+        }
+      })
+      .sort((a, b) => a.localeCompare(b, ["ko", "en"], { sensitivity: "base" }));
+  }
+
+  function renderSearchDropdown() {
+    const matches = getMatchingTitles(searchInput.value);
+    if (matches.length === 0) {
+      searchDropdown.style.display = "none";
+      searchDropdown.innerHTML = "";
+      return;
+    }
+
+    searchDropdown.innerHTML = "";
+    matches.forEach((title) => {
+      const li = document.createElement("li");
+      li.textContent = title;
+      li.addEventListener("click", () => {
+        searchInput.value = "";
+        searchDropdown.style.display = "none";
+        openDoc(title);
+      });
+      searchDropdown.appendChild(li);
+    });
+    searchDropdown.style.display = "block";
+  }
+
   // 문단 번호를 내부 id(sec-2-1) 형식으로 변환
   function normalizeSectionId(rawSec) {
     if (!rawSec) return "";
@@ -917,10 +1016,10 @@
 
   function renderMarkdown(text, ownerTitle) {
     const withTemplates = (text || "").replace(/\{\{(.+?)\}\}/g, (_, name) => {
-    	const tplName = `틀:${name.trim()}`;
-    	const tplDoc = docsMap[tplName];
-    	return tplDoc ? (tplDoc.content || "") : `[존재하지 않는 틀: ${name.trim()}]`;
-  });
+      const tplName = `틀:${name.trim()}`;
+      const tplDoc = docsMap[tplName];
+      return tplDoc ? (tplDoc.content || "") : `[존재하지 않는 틀: ${name.trim()}]`;
+    });
 
     const htmlBlocks = [];
     let protectedText = withTemplates.replace(/\[html\]([\s\S]*?)\[\/html\]/gi, (_, code) => {
@@ -1317,6 +1416,7 @@
     const title = searchInput.value.trim();
     if (!title) return;
     searchInput.value = "";
+    searchDropdown.style.display = "none";
     openDoc(title);
   }
 
@@ -1396,8 +1496,15 @@
 
   brandHome.addEventListener("click", () => openDoc(FRONT_TITLE));
   searchBtn.addEventListener("click", handleSearch);
+  searchInput.addEventListener("input", renderSearchDropdown);
+  searchInput.addEventListener("focus", renderSearchDropdown);
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") handleSearch();
+  });
+  document.addEventListener("click", (e) => {
+    if (!searchInput.contains(e.target) && !searchDropdown.contains(e.target)) {
+      searchDropdown.style.display = "none";
+    }
   });
   newDocBtn.addEventListener("click", handleNewDoc);
   editBtn.addEventListener("click", enterEdit);
